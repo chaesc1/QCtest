@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#4f46e5" />
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <title>용액 희석 계산기 (QC 모드)</title>
+    <script src="https://cdn.jsdelivr.net/npm/fraction.js@4.3.7/fraction.min.js"></script>
+    <style>
+      :root { --gap: 12px; --radius: 12px; }
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 20px; background: #f6f7fb; color: #222; }
+      h1 { font-size: 22px; margin: 0 0 12px; }
+      .card { background: #fff; border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06); padding: 18px; margin-bottom: 16px; }
+      .grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }
+      label { display: block; font-size: 13px; color: #444; margin-bottom: 6px; }
+      input, select, textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #ddd; background: #fff; font-size: 14px; }
+      textarea { min-height: 54px; resize: vertical; }
+      .inline { display: flex; gap: var(--gap); align-items: center; flex-wrap: wrap; }
+      .btn { background: #4f46e5; color: #fff; border: 0; padding: 11px 16px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+      .btn.secondary { background: #eef2ff; color: #1f2a6b; }
+      .muted { color: #666; font-size: 13px; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { padding: 12px 10px; border: 1px solid #eaeaea; text-align: center; vertical-align: middle; }
+      th { background: #fafafa; position: sticky; top: 0; }
+      .steps { line-height: 1.7; }
+      .row { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
+      @media (min-width: 980px) { .row { grid-template-columns: 1.2fr 1fr; } }
+      .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+      .chip { padding: 6px 10px; border: 1px dashed #c7cff7; border-radius: 999px; font-size: 12px; color: #3949ab; background: #f5f7ff; }
+      .fx { font-variant-numeric: tabular-nums; }
+      .install { position: fixed; right: 16px; bottom: 16px; background:#fff; border:1px solid #ddd; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.08); padding:10px 12px; display:none; gap:8px; align-items:center; }
+    </style>
+  </head>
+  <body>
+    <h1>용액 희석 계산기 <span class="muted">· QC 모드 · PWA</span></h1>
+
+    <div class="card row">
+      <div>
+        <div class="grid">
+          <div>
+            <label>초기 농도 C₀</label>
+            <div class="inline">
+              <input id="c0" type="number" inputmode="decimal" placeholder="예: 500" value="500" />
+              <select id="unit">
+                <option value="µg/mL">µg/mL</option>
+                <option value="mg/mL">mg/mL</option>
+                <option value="% w/v">% w/v</option>
+                <option value="mol/L">mol/L</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label>목표 농도 Cₜ</label>
+            <input id="ct" type="number" inputmode="decimal" placeholder="예: 5" value="5" />
+            <div class="muted">단위는 C₀와 동일해야 합니다.</div>
+          </div>
+          <div>
+            <label>사용 가능한 플라스크 (mL)</label>
+            <input id="flasks" type="text" value="2,5,10,20,25,50,100" />
+            <div class="muted">쉼표로 구분 (예: 2,5,10,20,25,50,100)</div>
+          </div>
+          <div>
+            <label>분석 모드 & 최종 최소 부피</label>
+            <div class="inline" style="gap:8px;">
+              <select id="analysis">
+                <option value="LC">LC</option>
+                <option value="GC-direct">GC - direct</option>
+                <option value="GC-headspace">GC - headspace</option>
+                <option value="custom">사용자 지정</option>
+              </select>
+              <input id="minFinalVol" type="number" inputmode="decimal" value="5" step="0.1" style="max-width:140px;" />
+            </div>
+            <div class="muted">LC/GC-direct ≥ 5 mL, GC-headspace ≥ 10 mL 자동. 사용자 지정 선택 시 직접 입력.</div>
+          </div>
+          <div>
+            <label>허용 오차 ±(%)</label>
+            <div class="inline">
+              <input id="tolPct" type="number" inputmode="decimal" value="0.5" step="0.1" style="max-width:120px;" />
+              <label class="inline" style="gap:6px;">
+                <input id="strictTol" type="checkbox" checked />
+                <span class="muted">오차 범위 엄격 적용</span>
+              </label>
+            </div>
+          </div>
+          <div>
+            <label>반올림 단위 (mL)</label>
+            <input id="roundStep" type="number" inputmode="decimal" value="0.01" />
+            <div class="muted">권장: 0.01 mL = 10 µL</div>
+          </div>
+          <div>
+            <label>추천 정렬 / 다양성</label>
+            <div class="inline" style="gap:8px;">
+              <select id="rankMode">
+                <option value="balanced">균형(기본)</option>
+                <option value="error">오차 우선</option>
+                <option value="solvent">용매 절약</option>
+                <option value="steps">단계 최소</option>
+                <option value="vsmax">채취량 최대</option>
+              </select>
+              <select id="divStrength">
+                <option value="low">다양성 낮음</option>
+                <option value="med" selected>다양성 보통</option>
+                <option value="high">다양성 높음</option>
+              </select>
+            </div>
+            <div class="muted">비슷한 해법(비율/순서) 중복 제거로 다양한 후보를 표시합니다.</div>
+          </div>
+        </div>
+
+        <div class="grid" style="margin-top:16px;">
+          <div>
+            <label>피펫 상대오차 σ_pip (%)</label>
+            <input id="pipErr" type="number" inputmode="decimal" value="0.5" />
+          </div>
+          <div>
+            <label>플라스크 상대오차 σ_flask (%)</label>
+            <input id="flaskErr" type="number" inputmode="decimal" value="0.2" />
+          </div>
+          <div>
+            <label>최소 피펫량 (mL)</label>
+            <input id="minPip" type="number" inputmode="decimal" value="0.05" />
+            <div class="muted">예: 0.05 mL = 50 µL</div>
+          </div>
+          <div>
+            <label>최대 피펫량 (mL)</label>
+            <input id="maxPip" type="number" inputmode="decimal" value="10" />
+          </div>
+        </div>
+
+        <div class="inline" style="margin-top: 16px; gap:8px;">
+          <button class="btn" id="calcBtn">계산하기</button>
+          <button class="btn secondary" id="autoBtn">입력 변경 시 자동 계산</button>
+          <span id="ruleHint" class="muted">분석 모드/오차/피펫 제약이 적용됩니다.</span>
+        </div>
+      </div>
+
+      <div>
+        <label>플라스크별 최대 피펫 주입량 (mL)</label>
+        <textarea id="injectMap">2:0.5, 5:1, 10:2, 20:3, 25:4, 50:6, 100:10</textarea>
+        <div class="muted">명시되지 않은 플라스크는 기본 규칙 <code>maxVs = 0.2 × Vf</code> (상한 10 mL) 적용.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>추천 해법 (상위 10개)</h2>
+      <table>
+        <thead>
+          <tr><th>1단계</th><th>2단계</th><th>최종농도</th><th>오차(%)</th></tr>
+        </thead>
+        <tbody id="solutions"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>선택사항</h2>
+      <div class="muted">이 앱은 오프라인에서도 동작합니다. (PWA)</div>
+    </div>
+
+    <div class="install" id="installPrompt">
+      <span class="muted">앱으로 설치할까요?</span>
+      <button class="btn" id="installBtn">설치</button>
+    </div>
+
+<script>
+// ===== Utilities =====
+function gcd(a,b){ return b ? gcd(b, a%b) : a; }
+
+function score(c, mode='balanced'){
+  const solvent = c.detail.reduce((a,d)=>a+(d.Vf-d.Vs),0);
+  const stepsPen = (c.steps-1)*2.0;
+  const vsSum = c.detail.reduce((a,d)=>a+d.Vs,0);
+  switch(mode){
+    case 'error':   return c.errPct*100 + solvent*0.5 + stepsPen;
+    case 'solvent': return c.errPct*20  + solvent*2.0 + stepsPen;
+    case 'steps':   return c.errPct*30  + solvent*0.8 + (c.steps-1)*10.0;
+    case 'vsmax':   return c.errPct*30  + (10-vsSum)*5 + stepsPen;
+    default:        return c.errPct*25  + solvent*1.0 + stepsPen;
+  }
+}
+function ratioSignature(detail){
+  return detail.map(d=> (Math.round((d.Vs/d.Vf)*1000)/1000).toFixed(3)).join('|');
+}
+function diverseTopK(sorted, k, strength='med'){
+  const keep=[]; const seen=new Set();
+  for(const s of sorted){
+    const sig = ratioSignature(s.detail);
+    const revSig = ratioSignature([...s.detail].reverse());
+    const key = strength==='low' ? sig : strength==='med' ? sig+`|${s.detail[s.detail.length-1].Vf}` : sig+`|${s.steps}|${Math.round(s.detail.reduce((a,d)=>a+(d.Vf-d.Vs),0))}`;
+    if(seen.has(sig) || seen.has(revSig) || seen.has(key)) continue;
+    seen.add(sig); seen.add(revSig); seen.add(key);
+    keep.push(s);
+    if(keep.length>=k) break;
+  }
+  return keep;
+}
+
+// ===== Solver =====
+function generateSolutions(C0, Ct, flasks, opts){
+  let sols=[];
+  for(const Vf of flasks){
+    for(let Vs=opts.minPip; Vs<=Math.min(Vf,opts.maxPip); Vs+=opts.roundStep){
+      if(Vs>Vf) continue;
+      if(Vs> (opts.injectMap[Vf]||Math.min(10,0.2*Vf))) continue;
+      const C1 = C0*Vs/Vf;
+      if(Math.abs(C1-Ct)/Ct <= opts.tolPct/100){
+        if(Vf>=opts.minFinalVol){
+          sols.push({steps:1, detail:[{Vs,Vf}], Cf:C1, errPct:Math.abs(C1-Ct)/Ct});
+        }
+      }
+      for(const Vf2 of flasks){
+        for(let Vs2=opts.minPip; Vs2<=Math.min(Vf2,opts.maxPip); Vs2+=opts.roundStep){
+          if(Vs2>Vf2) continue;
+          if(Vs2> (opts.injectMap[Vf2]||Math.min(10,0.2*Vf2))) continue;
+          const C2 = C1*Vs2/Vf2;
+          if(Math.abs(C2-Ct)/Ct <= opts.tolPct/100){
+            if(Vf2>=opts.minFinalVol){
+              sols.push({steps:2, detail:[{Vs,Vf},{Vs:Vs2,Vf:Vf2}], Cf:C2, errPct:Math.abs(C2-Ct)/Ct});
+            }
+          }
+        }
+      }
+    }
+  }
+  return sols;
+}
+
+// ===== UI =====
+function render(){
+  const C0 = +document.getElementById('c0').value;
+  const Ct = +document.getElementById('ct').value;
+  const flasks = document.getElementById('flasks').value.split(',').map(x=>+x.trim()).filter(x=>x);
+  let minFinalVol = +document.getElementById('minFinalVol').value;
+  const modeSel = document.getElementById('analysis').value;
+  if(modeSel==='LC'||modeSel==='GC-direct') minFinalVol=5;
+  if(modeSel==='GC-headspace') minFinalVol=10;
+
+  const opts={
+    tolPct:+document.getElementById('tolPct').value,
+    roundStep:+document.getElementById('roundStep').value,
+    minPip:+document.getElementById('minPip').value,
+    maxPip:+document.getElementById('maxPip').value,
+    injectMap:Object.fromEntries(document.getElementById('injectMap').value.split(',').map(s=>s.split(':')).map(([k,v])=>[+k,+v])),
+    minFinalVol
+  };
+
+  let list = generateSolutions(C0,Ct,flasks,opts);
+  const mode = document.getElementById('rankMode').value;
+  list.forEach(s=> s.score=score(s,mode));
+  list.sort((a,b)=>a.score-b.score);
+  const strength=document.getElementById('divStrength').value;
+  const viewList=diverseTopK(list,10,strength);
+
+  const tbody=document.getElementById('solutions');
+  tbody.innerHTML='';
+  for(const s of viewList){
+    const tr=document.createElement('tr');
+    let step1='-'; let step2='-';
+    if(s.detail.length>=1) step1=`${s.detail[0].Vs.toFixed(2)}mL/${s.detail[0].Vf}mL`;
+    if(s.detail.length>=2) step2=`${s.detail[1].Vs.toFixed(2)}mL/${s.detail[1].Vf}mL`;
+    tr.innerHTML=`<td>${step1}</td><td>${step2}</td><td>${s.Cf.toFixed(3)}</td><td>${(s.errPct*100).toFixed(3)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+// Auto-calc toggle
+let auto=false, debounceTimer=null;
+function onAnyInputChange(){ if(!auto) return; clearTimeout(debounceTimer); debounceTimer=setTimeout(render, 150); }
+
+document.getElementById('calcBtn')?.addEventListener('click',render);
+document.getElementById('autoBtn')?.addEventListener('click',()=>{ auto=!auto; document.getElementById('autoBtn').textContent = auto ? '자동 계산: 켜짐' : '입력 변경 시 자동 계산'; if(auto) render();});
+document.getElementById('analysis').addEventListener('change',()=>{render()});
+['c0','ct','flasks','roundStep','pipErr','flaskErr','minPip','maxPip','injectMap','minFinalVol','tolPct','strictTol','rankMode','divStrength']
+  .forEach(id=> document.getElementById(id).addEventListener('input',onAnyInputChange));
+
+// PWA: register service worker & show install prompt
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js').catch(console.error);
+  });
+}
+
+// Basic install prompt
+let deferredPrompt;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  const bar = document.getElementById('installPrompt');
+  bar.style.display = 'flex';
+  document.getElementById('installBtn').onclick = async () => {
+    bar.style.display = 'none';
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+    }
+  };
+});
+
+// First render
+render();
+</script>
+  </body>
+</html>
